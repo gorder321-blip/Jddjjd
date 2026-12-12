@@ -15,28 +15,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack project zip (if a .zip was uploaded to the repo)
-        run: |
-          shopt -s nullglob
-          zips=(*.zip)
-          if [ ${#zips[@]} -gt 0 ]; then
-            mkdir -p project
-            unzip -q -o "${zips[0]}" -d project
-            found=$(find project -name project.godot | head -1)
-            echo "PROJECT_DIR=$(dirname "$found")" >> "$GITHUB_ENV"
-          else
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          fi
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
+      - uses: android-actions/setup-android@v3
+
       - name: Install Android SDK packages
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/bin:$PATH"
-          echo "ANDROID_HOME=$ANDROID_HOME"
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platform-tools" "build-tools;35.0.1" "platforms;android-35" "cmdline-tools;latest"
 
@@ -71,23 +58,56 @@ jobs:
           sed -i 's/^          //' ~/.config/godot/editor_settings-4.tres
 
       - name: Prepare export preset for CI
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          # remove phone-specific template / keystore paths
-          sed -i '/^custom_template\//d;/^keystore\//d' export_presets.cfg
-          # SDK overrides are only allowed with Gradle builds
-          sed -i 's/^gradle_build\/min_sdk=.*/gradle_build\/min_sdk=""/;s/^gradle_build\/target_sdk=.*/gradle_build\/target_sdk=""/' export_presets.cfg
-          # Android export requires ETC2/ASTC texture import
-          if ! grep -q import_etc2_astc project.godot; then
-            sed -i 's/^\[rendering\]$/[rendering]\ntextures\/vram_compression\/import_etc2_astc=true/' project.godot
-          fi
+          # always (re)create the preset in CI, so it works even if export_presets.cfg is missing from the repo
+          cat > export_presets.cfg <<'PRESET'
+          [preset.0]
+
+          name="Android"
+          platform="Android"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter="tools/*"
+          export_path="build/farwood.apk"
+          patches=PackedStringArray()
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          seed=0
+          encrypt_pck=false
+          encrypt_directory=false
+          script_export_mode=2
+
+          [preset.0.options]
+
+          gradle_build/use_gradle_build=false
+          gradle_build/export_format=0
+          gradle_build/min_sdk="24"
+          gradle_build/target_sdk="35"
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          version/code=1
+          version/name="0.1.0"
+          package/unique_name="com.farwood.game"
+          package/name="Дальний Лес"
+          package/signed=true
+          screen/immersive_mode=true
+          screen/support_small=true
+          screen/support_normal=true
+          screen/support_large=true
+          screen/support_xlarge=true
+          graphics/opengl_debug=false
+          PRESET
 
       - name: Import project
-        working-directory: ${{ env.PROJECT_DIR }}
         run: godot --headless --import || true
 
       - name: Export APK
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p build
           godot --headless --export-debug "Android" build/farwood.apk
@@ -96,4 +116,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: farwood-apk
-          path: ${{ env.PROJECT_DIR }}/build/farwood.apk
+          path: build/farwood.apk
+          
